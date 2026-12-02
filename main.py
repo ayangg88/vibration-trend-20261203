@@ -31,6 +31,9 @@ def classify(d):
  for q,a in sorted(bins.items()): z.append((med([x for x,y in a]),med([y for x,y in a])))
  if len(z)<10: return {'label':'insufficient_data','onset_time':None}
  x=[a for a,b in z]; y=[b for a,b in z]
+ def confirmed(q):
+  pre=[a for a,b in active if a<q]; post=[a for a,b in active if a>=q]
+  return len(pre)>=6 and pre[-1]-pre[0]>=10 and len(post)>=7 and post[-1]-post[0]>=14
  # robust global level summaries
  m=max(3,len(y)//5); base=med(y[:m]); ending=med(y[-m:]); peak=max(y)
  scale=max(abs(base)*0.04, statistics.median([abs(y[i]-med(y[max(0,i-2):min(len(y),i+3)])) for i in range(len(y))])*3, 1e-12)
@@ -63,7 +66,7 @@ def classify(d):
   if sb>max(sa+noise/max(span,1),0) and sb>0 and gain>0:
    if best_rise is None or gain>best_rise[4]: best_rise=(k,jump,sa,sb,gain)
  # Decide spike first, then step/rise based on shape.
- if spike_on is not None:
+ if spike_on is not None and confirmed(spike_on):
   return {'label':'spike_recovery','onset_time':float(spike_on)}
  # Strong persistent slope through the end is a sustained rise.
  sg,ig=lin(x,y)
@@ -71,20 +74,27 @@ def classify(d):
  if best_step:
   k,jump,sa,sb,gain=best_step
   # step: persistent level offset with near-flat post segment
-  if ending>base+max(abs(base)*0.05,scale*2) and jump>max(abs(base)*0.10,scale*2) and abs(sb)*min(span,20)<max(jump*1.5,scale*4):
+  if confirmed(x[k]) and ending>base+max(abs(base)*0.05,scale*2) and jump>max(abs(base)*0.10,scale*2) and abs(sb)*min(span,20)<max(jump*1.5,scale*4):
    pre=med(y[:k]); th=pre+max(abs(pre)*0.10,scale*2)
    q=k
    while q<len(y)-2 and sum(a>=th for a in y[q:q+3])<2:q+=1
    return {'label':'step_stable','onset_time':float(x[min(q,len(x)-1)])}
  # For a rising baseline, use the first sustained departure from its early regime.
- if best_rise and trend>max(abs(base)*0.25,scale*4) and sg>0:
+ if best_rise and confirmed(x[best_rise[0]]) and trend>max(abs(base)*0.25,scale*4) and sg>0:
   early=med(y[:max(6,len(y)//3)]); th=early+max(abs(early)*0.14,scale*2)
   for q in range(2,len(y)-3):
    if sum(a>=th for a in y[q:q+3])>=3 and med(y[q:q+4])>early+max(abs(early)*0.12,scale*1.5):
     return {'label':'sustained_rise','onset_time':float(x[q])}
   k=best_rise[0]
   return {'label':'sustained_rise','onset_time':float(x[k])}
- # A/B passed: detect a clear short elevated tail (rule C).
+ # A/B passed: detect a clear short elevated tail (rule C) from raw readings.
+ av=[q for q,r in active]; vv=[r for q,r in active]
+ for mtail in range(2,6):
+  if len(vv)<=mtail+5: continue
+  i=len(vv)-mtail; pre=med(vv[max(0,i-10):i]); q=med(vv[i:])
+  if q>pre+max(abs(pre)*0.25,scale*2) and av[-1]-(av[i-1]+av[i])/2<7:
+   return {'label':'insufficient_data','onset_time':None}
+ # The binned check covers tails with a few widely spaced active readings.
  for mtail in range(2,6):
   if len(y)<=mtail+3: continue
   q=med(y[-mtail:]); pre=med(y[:-mtail])
